@@ -1166,7 +1166,8 @@ static void collide(void)
     if (fty == ROW_HOME) {
         ftx = (u8)((g_fx + 8) / TW); /* centre tile */
         for (i = 0; i < NUM_HOMES; i++) {
-            if (ftx == g_htx[i]) {
+            /* Each home is 2 tiles wide: g_htx[i] and g_htx[i]+1 */
+            if (ftx == g_htx[i] || ftx == (u8)(g_htx[i]+1)) {
                 if (g_homes & (1u<<i)) { frog_kill(); }
                 else {
                     sfx_play(SFX_LAND);
@@ -1179,7 +1180,7 @@ static void collide(void)
                 return;
             }
         }
-        frog_kill(); return;
+        frog_kill(); return;  /* landed between homes */
     }
 
     /* Safe zones */
