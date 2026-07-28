@@ -9,13 +9,17 @@
  *   
  *   SysSetSystemFont called ONCE in main(), never again.
  *
- * OBJECT WRAP - px stored as u16 with 256 bias:
- *   On-screen pixel X = px - 256  (so px=256 = screen x=0, px=415 = x=159)
+ * VERTICAL ARCADE LAYOUT (rev 2):
+ *   Playfield = cols 3-16 (112px) centred; cols 0-2 / 17-19 are black
+ *   bezel sidebars like the arcade cabinet. Score strip row 0, lives +
+ *   timer strip row 18, double-height start bank rows 16-17.
+ *
+ * OBJECT WRAP - px stored as u16 with 256 bias, in PLAYFIELD space:
+ *   Playfield pixel X = px - 256 (0..111); screen x = that + 24 (PF_PX0)
  *   This avoids all signed arithmetic - pure u16 comparisons throughout.
- *   RIGHT wrap: if px >= 256+160 -> px = 256 - obj_width
- *   LEFT  wrap: if px < 256 - obj_width -> px = 256+160
- *   Draw x = (u8)(px - 256)  when px >= 256 && px < 256+160
- *             clip to 0 when entering from left
+ *   RIGHT wrap: if px >= 256+112 -> px = 256 - obj_width
+ *   LEFT  wrap: if px < 256 - obj_width -> px = 256+112
+ *   Draw only when the 8px column is fully inside the playfield window
  */
 
 #define CARTHDR_IMPL
@@ -38,26 +42,37 @@
 #define TH    8
 #define SCR_W 160
 
-#define ROW_HOME  0
-#define ROW_GTOP  1
-#define ROW_RIV0  2
-#define ROW_RIV1  3
-#define ROW_RIV2  4
-#define ROW_RIV3  5
-#define ROW_RIV4  6
-#define ROW_RIV5  7
-#define ROW_MED   8
-#define ROW_RD0   9
-#define ROW_RD1  10
-#define ROW_RD2  11
-#define ROW_RD3  12
-#define ROW_RD4  13
-#define ROW_RD5  14
-#define ROW_GBOT 15
-#define ROW_HUD  16
+/* Vertical arcade layout: playfield cols 3-16 (112px) centred, black
+   bezel sidebars cols 0-2 / 17-19, score strip row 0, lives+timer row 18.
+   All object X logic runs in PLAYFIELD space (0..PF_W); PF_PX0 is added
+   only at draw time. */
+#define PF_X0    3
+#define PF_COLS 14
+#define PF_PX0  24u          /* PF_X0*TW */
+#define PF_W    112u         /* PF_COLS*TW */
+
+#define ROW_HUD_TOP 0
+#define ROW_HOME  1
+#define ROW_GTOP  2
+#define ROW_RIV0  3
+#define ROW_RIV1  4
+#define ROW_RIV2  5
+#define ROW_RIV3  6
+#define ROW_RIV4  7
+#define ROW_RIV5  8
+#define ROW_MED   9
+#define ROW_RD0  10
+#define ROW_RD1  11
+#define ROW_RD2  12
+#define ROW_RD3  13
+#define ROW_RD4  14
+#define ROW_RD5  15
+#define ROW_GBOT 16
+#define ROW_GBOT2 17
+#define ROW_HUD_BOT 18
 
 #define FROG_TX  9
-#define FROG_TY 15
+#define FROG_TY 16
 
 /* px bias: on-screen x = px_biased - PX_BIAS */
 #define PX_BIAS 256u
@@ -542,7 +557,7 @@ static u16 g_fly_timer;  /* countdown to next fly spawn */
 typedef struct { u8 type, row; u16 px; s8 dx; u8 w; } Obj;
 static Obj  g_obj[MAX_OBJS];
 static u8   g_nobj;
-static const u8 g_htx[NUM_HOMES] = {1,4,8,12,16};
+static const u8 g_htx[NUM_HOMES] = {3,6,9,12,15};
 
 /* ===== TILE INSTALL ===== */
 /* spr_bank[108][8] */
@@ -695,25 +710,30 @@ static void pal_setup(void)
 /* ===== BACKGROUND ===== */
 static void bg_draw(void)
 {
-    u8 tx, ty, i;
+    u8 tx, ty, i, h;
     u16 tid; u8 pal;
     for (ty = 0; ty < TROWS; ty++) {
-        if (ty == ROW_HOME) {
-            for (tx = 0; tx < TCOLS; tx++) {
-                u8 h=0;
-                for (i=0;i<NUM_HOMES;i++) if (tx==g_htx[i]){h=1;break;}
-                /* Home bay: use WATER tile with grass palette for now */
-                /* Actual home sprite drawn as sprite overlay */
-                PutTile(SCR_2_PLANE, P_GRASS, tx, ty, h ? T_WATER : T_GRASS);
+        for (tx = 0; tx < TCOLS; tx++) {
+            /* Bezel sidebars + HUD strips: blank (font space glyph) */
+            if (tx < PF_X0 || tx >= (u8)(PF_X0 + PF_COLS) ||
+                ty == ROW_HUD_TOP || ty == ROW_HUD_BOT) {
+                PutTile(SCR_2_PLANE, P_GRASS, tx, ty, ' ');
+                continue;
             }
-        } else {
-            if      (ty==ROW_GTOP||ty==ROW_GBOT) { tid=T_GRASS;  pal=P_GRASS; }
+            if (ty == ROW_HOME) {
+                h = 0;
+                for (i = 0; i < NUM_HOMES; i++)
+                    if (tx == g_htx[i] || tx == (u8)(g_htx[i]+1)) { h = 1; break; }
+                /* Home bay: WATER tile; occupied/empty art drawn by homes_draw */
+                PutTile(SCR_2_PLANE, P_GRASS, tx, ty, h ? T_WATER : T_GRASS);
+                continue;
+            }
+            if      (ty==ROW_GTOP||ty==ROW_GBOT||ty==ROW_GBOT2) { tid=T_GRASS;  pal=P_GRASS; }
             else if (ty==ROW_MED)                 { tid=T_MEDIAN; pal=P_GRASS; }
             else if (ty>=ROW_RIV0&&ty<=ROW_RIV5) { tid=T_WATER;  pal=P_WATER; }
             else if (ty>=ROW_RD0 &&ty<=ROW_RD5)  { tid=T_ROAD;   pal=P_ROAD;  }
-            else                                  { tid=0;        pal=P_GRASS; }
-            for (tx=0; tx<TCOLS; tx++)
-                PutTile(SCR_2_PLANE, pal, tx, ty, tid);
+            else                                  { tid=T_GRASS;  pal=P_GRASS; }
+            PutTile(SCR_2_PLANE, pal, tx, ty, tid);
         }
     }
 }
@@ -873,7 +893,7 @@ static void obj_update(void)
     u16 right_wrap;  /* = PX_BIAS + SCR_W = 256+160 = 416 */
     u16 left_wrap;   /* = PX_BIAS - obj_width */
 
-    right_wrap = (u16)(PX_BIAS + SCR_W);  /* 416 */
+    right_wrap = (u16)(PX_BIAS + PF_W);   /* 368: playfield right edge */
 
     for (i = 0; i < g_nobj; i++) {
         o = &g_obj[i];
@@ -923,8 +943,11 @@ static void obj_draw(void)
             if (spr+1 >= (u8)SL_MAX) break;
 
             col_px = (u16)(o->px + (u16)(c * TW));
-            if (col_px >= (u16)(PX_BIAS - 8u) && col_px < (u16)(PX_BIAS + SCR_W)) {
-                sx = (col_px < PX_BIAS) ? 0u : (u8)(col_px - PX_BIAS);
+            /* Draw only columns fully inside the playfield window, so
+               sprites never overlap the bezel; edge columns pop in/out
+               tile-by-tile (they slide under the bezel, arcade-style). */
+            if (col_px >= PX_BIAS && col_px <= (u16)(PX_BIAS + PF_W - 8u)) {
+                sx = (u8)((col_px - PX_BIAS) + PF_PX0);
 
                 switch (o->type) {
                     case OBJ_LOG_L:
@@ -1047,43 +1070,50 @@ static void hud_draw(void)
     char b[6];
     u8 hud_y;
 
-    /* Score: cols 0-4 (no label) */
+    /* --- Top strip (row 0): 1P score left, HI right, arcade-style --- */
+    PrintString(SCR_1_PLANE, P_HUD, 0, ROW_HUD_TOP, "1P");
     b[0]=(u8)('0'+(g_score/10000)%10);
     b[1]=(u8)('0'+(g_score/1000)%10);
     b[2]=(u8)('0'+(g_score/100)%10);
     b[3]=(u8)('0'+(g_score/10)%10);
     b[4]=(u8)('0'+g_score%10); b[5]=0;
-    PrintString(SCR_1_PLANE, P_HUD, 0, ROW_HUD, b);
+    PrintString(SCR_1_PLANE, P_HUD, 3, ROW_HUD_TOP, b);
+    PrintString(SCR_1_PLANE, P_HUD, 12, ROW_HUD_TOP, "HI");
+    b[0]=(u8)('0'+(g_hiscore/10000)%10);
+    b[1]=(u8)('0'+(g_hiscore/1000)%10);
+    b[2]=(u8)('0'+(g_hiscore/100)%10);
+    b[3]=(u8)('0'+(g_hiscore/10)%10);
+    b[4]=(u8)('0'+g_hiscore%10); b[5]=0;
+    PrintString(SCR_1_PLANE, P_HUD, 15, ROW_HUD_TOP, b);
 
-    /* Level: "P01" cols 5-7 */
-    PrintString(SCR_1_PLANE, P_HUD, 5, ROW_HUD, "P");
+    /* --- Bottom strip (row 18): level, timer bar --- */
+    PrintString(SCR_1_PLANE, P_HUD, 4, ROW_HUD_BOT, "P");
     b[0]=(u8)('0'+(g_level/10)%10);
     b[1]=(u8)('0'+g_level%10); b[2]=0;
-    PrintString(SCR_1_PLANE, P_HUD, 6, ROW_HUD, b);
+    PrintString(SCR_1_PLANE, P_HUD, 5, ROW_HUD_BOT, b);
 
-    /* Timer bar: "[" + 6 chars + "]" = cols 8-15 */
     f=0; t=g_timer;
     while (t>=300u && f<6u) { t-=300u; f++; }
-    PrintString(SCR_1_PLANE, P_HUD,  8, ROW_HUD, "[");
+    PrintString(SCR_1_PLANE, P_HUD, 12, ROW_HUD_BOT, "[");
     for (i=0;i<6;i++) {
         char ch[2]; ch[0]=(i<f)?'=':' '; ch[1]=0;
-        PrintString(SCR_1_PLANE, P_HUD, (u8)(9+i), ROW_HUD, ch);
+        PrintString(SCR_1_PLANE, P_HUD, (u8)(13+i), ROW_HUD_BOT, ch);
     }
-    PrintString(SCR_1_PLANE, P_HUD, 15, ROW_HUD, "]");
+    PrintString(SCR_1_PLANE, P_HUD, 19, ROW_HUD_BOT, "]");
 
-    /* Lives as frog sprites: cols 17-19 (x=136,144,152) */
-    hud_y = (u8)(ROW_HUD * TH);
+    /* Lives as frog sprites: bottom-left corner (x=0,8,16) */
+    hud_y = (u8)(ROW_HUD_BOT * TH);
     UnsetSprite(SL_LIFE0); UnsetSprite(SL_LIFE1); UnsetSprite(SL_LIFE2);
     if (g_lives >= 1) {
-        SetSprite(SL_LIFE0, T_FU0_TL, 0, 136u, hud_y, P_FROG);
+        SetSprite(SL_LIFE0, T_FU0_TL, 0, 0u, hud_y, P_FROG);
         SpriteControl(SL_LIFE0, SPR_FRONT, 0);
     }
     if (g_lives >= 2) {
-        SetSprite(SL_LIFE1, T_FU0_TL, 0, 144u, hud_y, P_FROG);
+        SetSprite(SL_LIFE1, T_FU0_TL, 0, 8u, hud_y, P_FROG);
         SpriteControl(SL_LIFE1, SPR_FRONT, 0);
     }
     if (g_lives >= 3) {
-        SetSprite(SL_LIFE2, T_FU0_TL, 0, 152u, hud_y, P_FROG);
+        SetSprite(SL_LIFE2, T_FU0_TL, 0, 16u, hud_y, P_FROG);
         SpriteControl(SL_LIFE2, SPR_FRONT, 0);
     }
 }
@@ -1148,7 +1178,7 @@ static u8 hits(u16 ox_b, u8 ow)
 {
     u16 fx_b;  /* frog centre as biased value */
     u16 obj_r; /* right edge of object */
-    fx_b  = (u16)(PX_BIAS + (u16)g_fx + 8u); /* frog centre x */
+    fx_b  = (u16)(PX_BIAS + (u16)(g_fx - PF_PX0) + 8u); /* frog centre, playfield space */
     obj_r = (u16)(ox_b + (u16)ow);
     return (fx_b >= ox_b && fx_b < obj_r) ? 1u : 0u;
 }
@@ -1184,7 +1214,7 @@ static void collide(void)
     }
 
     /* Safe zones */
-    if (fty==ROW_GTOP||fty==ROW_GBOT||fty==ROW_MED||fty>=ROW_HUD) {
+    if (fty==ROW_GTOP||fty==ROW_GBOT||fty==ROW_GBOT2||fty==ROW_MED||fty>=ROW_HUD_BOT) {
         g_riding=0; g_ride_dx=0; return;
     }
 
@@ -1382,15 +1412,15 @@ static void upd_play(void)
 
     /* Platform carry: update frog biased x */
     if (g_riding) {
-        nx = (u16)(PX_BIAS + (u16)g_fx);
+        nx = (u16)(PX_BIAS + (u16)(g_fx - PF_PX0));
         if (g_ride_dx > 0) {
             nx++;
-            if (nx >= (u16)(PX_BIAS + SCR_W - 16u)) { frog_kill(); return; }
+            if (nx >= (u16)(PX_BIAS + PF_W - 16u)) { frog_kill(); return; }
         } else {
             if (nx <= PX_BIAS) { frog_kill(); return; }
             nx--;
         }
-        g_fx = (u8)(nx - PX_BIAS);
+        g_fx = (u8)((nx - PX_BIAS) + PF_PX0);
     }
 
     g_pad_cur=(u8)(JOYPAD&0x7F);
@@ -1399,7 +1429,7 @@ static void upd_play(void)
 
     if (pressed&J_UP) {
         sfx_play(SFX_HOP);
-        if (g_fy >= TH) g_fy -= TH;
+        if (g_fy > (u8)(ROW_HOME*TH)) g_fy -= TH;
         g_fdir=DIR_UP; g_fanim^=1;
         if (g_fy <= (u8)(ROW_GBOT*TH)) g_score+=10;
     } else if (pressed&J_DOWN) {
@@ -1408,11 +1438,11 @@ static void upd_play(void)
         g_fdir=DIR_DN; g_fanim^=1;
     } else if (pressed&J_LEFT) {
         sfx_play(SFX_HOP);
-        if (g_fx >= TW) g_fx-=TW;
+        if (g_fx >= (u8)(PF_PX0 + TW)) g_fx-=TW;
         g_fdir=DIR_LT; g_fanim^=1;
     } else if (pressed&J_RIGHT) {
         sfx_play(SFX_HOP);
-        if (g_fx < (u8)((TCOLS-2)*TW)) g_fx+=TW;
+        if (g_fx < (u8)(PF_PX0 + PF_W - 16u)) g_fx+=TW;
         g_fdir=DIR_RT; g_fanim^=1;
     }
 

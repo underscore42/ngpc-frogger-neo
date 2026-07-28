@@ -4,6 +4,12 @@ A Frogger homebrew for the Neo Geo Pocket Colour, by **Studio So Not Kansai**.
 
 Built with the ameliandev NGPC framework and cc900/tulink toolchain.
 
+There are three different ROMS to choose from, sorry I couldn't make a decision. Portrait arcade version. The fill the screen regular version. Plus the Coleco VFD Atomic Table Top version (yes I am stupid).
+
+---
+| ![Title screen](screenshots/title.png) |  ![frogger-neo](screenshots/frogger-neo.png)|
+| ![frogger-arcade](screenshots/frogger-arcade.png) |  ![frogger-vfd](screenshots/frogger-vfd.png)|
+
 ---
 
 ## How to Play
